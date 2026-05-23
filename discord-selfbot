@@ -1,0 +1,147 @@
+#!/bin/bash
+# Discord self-bot controller
+# Usage: discord-selfbot [start|stop|status|logs]
+
+SCRIPT="$HOME/Downloads/discord-bot-commands/discord-selfbot-full.py"
+PIDFILE="$HOME/Downloads/discord-bot-commands/selfbot.pid"
+LOGFILE="$HOME/.hermes/logs/selfbot.log"
+
+start() {
+    if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+        echo "Already running (PID $(cat "$PIDFILE"))"
+        return 1
+    fi
+    mkdir -p "$(dirname "$LOGFILE")"
+    PYTHONUNBUFFERED=1 nohup python "$SCRIPT" >> "$LOGFILE" 2>&1 &
+    echo $! > "$PIDFILE"
+    sleep 3
+    if kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+        echo "Started (PID $(cat "$PIDFILE"))"
+        tail -5 "$LOGFILE"
+    else
+        echo "Failed to start. Check: $LOGFILE"
+        rm -f "$PIDFILE"
+        return 1
+    fi
+}
+
+stop() {
+    if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+        kill "$(cat "$PIDFILE")"
+        rm -f "$PIDFILE"
+        echo "Stopped"
+    else
+        echo "Not running"
+        rm -f "$PIDFILE"
+        # Kill any strays
+        pkill -f "discord-selfbot-full.py" 2>/dev/null
+    fi
+}
+
+status() {
+    if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+        echo "Running (PID $(cat "$PIDFILE"))"
+    else
+        echo "Not running"
+        rm -f "$PIDFILE" 2>/dev/null
+    fi
+}
+
+logs() {
+    tail -f "$LOGFILE"
+}
+
+monitor() {
+    echo "=== Discord Selfbot Rate Monitor ==="
+    echo ""
+
+    # Check if running
+    if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
+        echo "Status: RUNNING (PID $(cat "$PIDFILE"))"
+    else
+        echo "Status: STOPPED"
+    fi
+    echo ""
+
+    # Count hermes calls in the last hour, 10 min, 1 min
+    if [ -f "$LOGFILE" ]; then
+        NOW=$(date +%s)
+
+        # Responses in last 1 minute
+        ONE_MIN_AGO=$(date -v-1M "+%H:%M" 2>/dev/null || date -d "1 minute ago" "+%H:%M" 2>/dev/null)
+        LAST_1M=$(grep -c "→" "$LOGFILE" 2>/dev/null | tail -1)
+
+        # Parse timestamps from log to count recent calls
+        echo "--- Hermes API Calls (from log) ---"
+
+        # Last 1 minute
+        CALLS_1M=$(awk -v cutoff="$(date -v-1M '+%H:%M:%S' 2>/dev/null || date -d '1 min ago' '+%H:%M:%S')" \
+            '/^\[.*\].*\|/ { gsub(/\[|\]/, "", $1); if ($1 >= cutoff) count++ } END { print count+0 }' "$LOGFILE")
+        echo "  Last 1 min:  $CALLS_1M requests"
+
+        # Last 10 minutes
+        CALLS_10M=$(awk -v cutoff="$(date -v-10M '+%H:%M:%S' 2>/dev/null || date -d '10 min ago' '+%H:%M:%S')" \
+            '/^\[.*\].*\|/ { gsub(/\[|\]/, "", $1); if ($1 >= cutoff) count++ } END { print count+0 }' "$LOGFILE")
+        echo "  Last 10 min: $CALLS_10M requests"
+
+        # Last hour
+        CALLS_1H=$(awk -v cutoff="$(date -v-1H '+%H:%M:%S' 2>/dev/null || date -d '1 hour ago' '+%H:%M:%S')" \
+            '/^\[.*\].*\|/ { gsub(/\[|\]/, "", $1); if ($1 >= cutoff) count++ } END { print count+0 }' "$LOGFILE")
+        echo "  Last 1 hour: $CALLS_1H requests"
+
+        # Total today
+        TOTAL=$(grep -c "→" "$LOGFILE" 2>/dev/null)
+        echo "  Total (log): $TOTAL responses sent"
+
+        echo ""
+        echo "--- Opus Analyses ---"
+        OPUS_RUNS=$(grep -c "\[OPUS\] Profile updated" "$LOGFILE" 2>/dev/null)
+        echo "  Profile updates: $OPUS_RUNS"
+
+        LAST_OPUS=$(grep "\[OPUS\] Profile updated" "$LOGFILE" | tail -1)
+        if [ -n "$LAST_OPUS" ]; then
+            echo "  Last update: $LAST_OPUS"
+        fi
+
+        echo ""
+        echo "--- Estimated Rate Usage ---"
+        # Bedrock Sonnet typical limit: ~100 RPM
+        RPM_LIMIT=100
+        echo "  Sonnet RPM used: ~${CALLS_1M}/${RPM_LIMIT} (estimated)"
+        PCT=$(( CALLS_1M * 100 / RPM_LIMIT ))
+        echo "  Utilization: ${PCT}%"
+
+        echo ""
+        echo "--- Profile Status ---"
+        PROFILE="$HOME/Downloads/discord-bot-commands/owner-profile.md"
+        MSGLOG="$HOME/Downloads/discord-bot-commands/owner-messages.jsonl"
+        if [ -f "$PROFILE" ]; then
+            PROFILE_SIZE=$(wc -c < "$PROFILE" | tr -d ' ')
+            PROFILE_MOD=$(stat -f "%Sm" -t "%Y-%m-%d %H:%M" "$PROFILE" 2>/dev/null || stat -c "%y" "$PROFILE" 2>/dev/null | cut -d. -f1)
+            echo "  owner-profile.md: ${PROFILE_SIZE} bytes (updated: $PROFILE_MOD)"
+        else
+            echo "  owner-profile.md: not yet created"
+        fi
+        if [ -f "$MSGLOG" ]; then
+            QUEUED=$(wc -l < "$MSGLOG" | tr -d ' ')
+            echo "  Messages queued for analysis: $QUEUED"
+        else
+            echo "  Messages queued for analysis: 0"
+        fi
+    else
+        echo "No log file found at: $LOGFILE"
+    fi
+}
+
+case "${1:-start}" in
+    start)   start ;;
+    stop)    stop ;;
+    status)  status ;;
+    logs)    logs ;;
+    monitor) monitor ;;
+    restart) stop; sleep 1; start ;;
+    *)
+        echo "Usage: discord-selfbot [start|stop|status|logs|monitor|restart]"
+        exit 1
+        ;;
+esac

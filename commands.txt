@@ -1,0 +1,26 @@
+
+    Open Linux Instance:
+    ssh -i ~/Downloads/discord-bot-commands/selfbot-key.pem ec2-user@54.183.66.94
+    
+    Commands once Linux Instance is opened:
+
+    Check status 
+    systemctl is-active discord-selfbot
+    
+    Live logs
+    tail -20 ~/discord-bot-commands/selfbot.log
+    
+    Restart
+    sudo systemctl restart discord-selfbot
+    
+    Redeploy after code changes
+    rsync -avz -e "ssh -i selfbot-key.pem" --exclude='selfbot-key.pem' ./ ec2-user@54.183.66.94:~/discord-bot-commands/ && ssh -i selfbot-key.pem ec2-user@54.183.66.94 'sudo systemctl restart discord-selfbot'
+
+    Stop:
+    sudo systemctl stop discord-selfbot
+
+    Start:
+    sudo systemctl start discord-selfbot
+
+
+

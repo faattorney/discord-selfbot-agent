@@ -1,0 +1,7 @@
+.env
+*.pem
+*.log
+*.jsonl
+.opus-prompt.tmp
+__pycache__/
+owner-profile.md
